@@ -102,7 +102,7 @@ jobs:
         run: |
           mkdir -p mod/META-INF/com/google/android mod/system/framework mod/system_ext/priv-app/SystemUI
           cp build/framework-res-signed.apk mod/system/framework/framework-res.apk
-          cp build/SystemUI-signed.apk "${{ env.SYSTEMUI_MODULE_PATH }}"
+          cp build/SystemUI-signed.apk "mod/${{ env.SYSTEMUI_MODULE_PATH }}"
           cp scripts/module/module.prop mod/module.prop
           cp scripts/module/update-binary mod/META-INF/com/google/android/update-binary
           chmod +x mod/META-INF/com/google/android/update-binary
