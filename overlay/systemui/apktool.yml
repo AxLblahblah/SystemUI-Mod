@@ -1,0 +1,5 @@
+version: 3.0.3
+apkFileName: A17SysUIOverlay.apk
+usesFramework:
+  ids:
+  - 1
