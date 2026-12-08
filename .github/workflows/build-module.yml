@@ -58,130 +58,15 @@ jobs:
           java -jar apktool.jar d -f -o work/SystemUI SystemUI.apk
 
       - name: Apply patches
-        run: |
-          A17=aosp17
-          # --- framework-res: A17 wifi icons ---
-          for i in 0 1 2 3 4; do
-            cp "$A17/core/res/res/drawable/ic_wifi_signal_$i.xml" work/framework-res/res/drawable/
-          done
-          # --- SystemUI: 25 static icons ---
-          for f in stat_sys_airplane_mode.xml stat_sys_alarm_dim.xml stat_sys_alarm.xml \
-                   stat_sys_branded_vpn.xml stat_sys_cast.xml stat_sys_connected_display.xml \
-                   stat_sys_data_bluetooth_connected.xml stat_sys_data_saver.xml stat_sys_dnd.xml \
-                   stat_sys_ethernet_fully.xml stat_sys_ethernet.xml stat_sys_headset_mic.xml \
-                   stat_sys_headset.xml stat_sys_hotspot.xml stat_sys_no_internet_branded_vpn.xml \
-                   stat_sys_no_internet_vpn_ic.xml stat_sys_ringer_silent.xml stat_sys_ringer_vibrate.xml \
-                   stat_sys_roaming.xml stat_sys_rotate_landscape.xml stat_sys_rotate_portrait.xml \
-                   stat_sys_screen_record.xml stat_sys_sensors_off.xml stat_sys_tty_mode.xml \
-                   stat_sys_vpn_ic.xml; do
-            cp "$A17/packages/SystemUI/res/drawable/$f" work/SystemUI/res/drawable/
-          done
-          # --- SystemUI: A17 mobile bar icons ---
-          for f in "$A17"/packages/SettingsLib/res/drawable/ic_mobile_*_bar*.xml; do
-            cp "$f" work/SystemUI/res/drawable/
-          done
-          # --- level-list + framework order swap + smali patches ---
-          python3 << 'PYEOF'
-          import sys
-
-          # 1) level-list for the resource-based signal pipeline
-          open('work/SystemUI/res/drawable/ic_mobile_level_list.xml', 'w').write('''<?xml version="1.0" encoding="utf-8"?>
-          <level-list xmlns:android="http://schemas.android.com/apk/res/android">
-              <item android:minLevel="0" android:maxLevel="0" android:drawable="@drawable/ic_mobile_0_4_bar" />
-              <item android:minLevel="1" android:maxLevel="1" android:drawable="@drawable/ic_mobile_1_4_bar" />
-              <item android:minLevel="2" android:maxLevel="2" android:drawable="@drawable/ic_mobile_2_4_bar" />
-              <item android:minLevel="3" android:maxLevel="3" android:drawable="@drawable/ic_mobile_3_4_bar" />
-              <item android:minLevel="4" android:maxLevel="4" android:drawable="@drawable/ic_mobile_4_4_bar" />
-              <item android:minLevel="10" android:maxLevel="10" android:drawable="@drawable/ic_mobile_0_5_bar" />
-              <item android:minLevel="11" android:maxLevel="11" android:drawable="@drawable/ic_mobile_1_5_bar" />
-              <item android:minLevel="12" android:maxLevel="12" android:drawable="@drawable/ic_mobile_2_5_bar" />
-              <item android:minLevel="13" android:maxLevel="13" android:drawable="@drawable/ic_mobile_3_5_bar" />
-              <item android:minLevel="14" android:maxLevel="14" android:drawable="@drawable/ic_mobile_4_5_bar" />
-              <item android:minLevel="15" android:maxLevel="15" android:drawable="@drawable/ic_mobile_5_5_bar" />
-              <item android:minLevel="20" android:maxLevel="20" android:drawable="@drawable/ic_mobile_0_4_bar_error" />
-              <item android:minLevel="21" android:maxLevel="21" android:drawable="@drawable/ic_mobile_1_4_bar_error" />
-              <item android:minLevel="22" android:maxLevel="22" android:drawable="@drawable/ic_mobile_2_4_bar_error" />
-              <item android:minLevel="23" android:maxLevel="23" android:drawable="@drawable/ic_mobile_3_4_bar_error" />
-              <item android:minLevel="24" android:maxLevel="24" android:drawable="@drawable/ic_mobile_4_4_bar_error" />
-              <item android:minLevel="30" android:maxLevel="30" android:drawable="@drawable/ic_mobile_0_5_bar_error" />
-              <item android:minLevel="31" android:maxLevel="31" android:drawable="@drawable/ic_mobile_1_5_bar_error" />
-              <item android:minLevel="32" android:maxLevel="32" android:drawable="@drawable/ic_mobile_2_5_bar_error" />
-              <item android:minLevel="33" android:maxLevel="33" android:drawable="@drawable/ic_mobile_3_5_bar_error" />
-              <item android:minLevel="34" android:maxLevel="34" android:drawable="@drawable/ic_mobile_4_5_bar_error" />
-              <item android:minLevel="35" android:maxLevel="35" android:drawable="@drawable/ic_mobile_5_5_bar_error" />
-          </level-list>
-          ''')
-
-          # 2) framework-res: Android 16 icon order (mobile before wifi)
-          p = 'work/framework-res/res/values/arrays.xml'
-          t = open(p).read()
-          old = """        <item>@string/status_bar_oem_satellite</item>
-        <item>@string/status_bar_wifi</item>
-        <item>@string/status_bar_hotspot</item>
-        <item>@string/status_bar_mobile</item>"""
-          new = """        <item>@string/status_bar_oem_satellite</item>
-        <item>@string/status_bar_hotspot</item>
-        <item>@string/status_bar_mobile</item>
-        <item>@string/status_bar_wifi</item>"""
-          assert old in t, 'framework arrays.xml pattern not found'
-          open(p, 'w').write(t.replace(old, new, 1))
-
-          # 3) SignalDrawable smali: resource pipeline on
-          p = 'work/SystemUI/smali/com/android/settingslib/graph/SignalDrawable.smali'
-          t = open(p).read()
-
-          old1 = """    .line 20
-    .line 21
-    add-int/2addr p1, v0
-
-    .line 22
-    invoke-super {p0, p1}, Landroid/graphics/drawable/DrawableWrapper;->onLevelChange(I)Z"""
-          new1 = """    .line 20
-    .line 21
-    add-int/2addr p1, v0
-
-    const/4 v1, 0x2
-
-    invoke-virtual {p0, v1}, Lcom/android/settingslib/graph/SignalDrawable;->isInState(I)Z
-
-    move-result v1
-
-    if-eqz v1, :cond_cut
-
-    const/16 v1, 0x14
-
-    add-int/2addr p1, v1
-
-    :cond_cut
-    invoke-super {p0, p1}, Landroid/graphics/drawable/DrawableWrapper;->onLevelChange(I)Z"""
-          assert old1 in t, 'onLevelChange pattern not found'
-          t = t.replace(old1, new1, 1)
-
-          old2 = """    .line 139
-    .line 140
-    .line 141
-    move-result p0
-
-    .line 142
-    if-eqz p0, :cond_3"""
-          new2 = """    .line 139
-    .line 140
-    .line 141
-    const/4 p0, 0x0
-
-    .line 142
-    if-eqz p0, :cond_3"""
-          assert old2 in t, 'draw() STATE_CUT pattern not found'
-          open(p, 'w').write(t.replace(old2, new2, 1))
-          print('patches applied OK')
-          PYEOF
+        run: python3 scripts/apply_patches.py
 
       - name: Build framework-res
-        run: java -jar apktool.jar b work/framework-res -o build/framework-res-mod.apk
+        run: |
+          mkdir -p build
+          java -jar apktool.jar b work/framework-res -o build/framework-res-mod.apk
 
       - name: Build SystemUI (pass 1 + resource id fix + pass 2)
         run: |
-          mkdir -p build
           java -jar apktool.jar b work/SystemUI -o build/SystemUI_p1.apk
           rm -rf p1check
           java -jar apktool.jar d --no-src -f -o p1check build/SystemUI_p1.apk
@@ -217,34 +102,9 @@ jobs:
         run: |
           mkdir -p mod/META-INF/com/google/android mod/system/framework mod/system_ext/priv-app/SystemUI
           cp build/framework-res-signed.apk mod/system/framework/framework-res.apk
-          cp build/SystemUI-signed.apk "mod/${{ env.SYSTEMUI_MODULE_PATH }}"
-          cat > mod/module.prop << 'EOF'
-          id=a17_statusbar_mod
-          name=A17 Status Bar Icons + A16 Icon Order
-          version=v1
-          versionCode=1
-          author=AxLblahblah
-          description=Android 17 status bar icons, Android 16 mobile/wifi icon order, resource-based mobile signal bars. Built from your own ROM APKs.
-          EOF
-          cat > mod/META-INF/com/google/android/update-binary << 'EOF'
-          #!/sbin/sh
-          umask 022
-          ui_print() { echo "$1"; }
-          require_new_magisk() {
-            ui_print "*******************************"
-            ui_print " Please install Magisk v20.4+! "
-            ui_print "*******************************"
-            exit 1
-          }
-          OUTFD=$2
-          ZIPFILE=$3
-          mount /data 2>/dev/null
-          [ -f /data/adb/magisk/util_functions.sh ] || require_new_magisk
-          . /data/adb/magisk/util_functions.sh
-          [ $MAGISK_VER_CODE -lt 20400 ] && require_new_magisk
-          install_module
-          exit 0
-          EOF
+          cp build/SystemUI-signed.apk "${{ env.SYSTEMUI_MODULE_PATH }}"
+          cp scripts/module/module.prop mod/module.prop
+          cp scripts/module/update-binary mod/META-INF/com/google/android/update-binary
           chmod +x mod/META-INF/com/google/android/update-binary
           (cd mod && zip -r9 ../SysUI-A17-Mod.zip .)
           ls -la SysUI-A17-Mod.zip
