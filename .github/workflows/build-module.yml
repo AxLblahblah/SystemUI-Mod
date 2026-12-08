@@ -1,0 +1,125 @@
+name: Build Magisk Module (A17 status bar)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Also publish a release with the module zip'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  SYSTEMUI_MODULE_PATH: system_ext/priv-app/SystemUI/SystemUI.apk
+  APKTOOL_VERSION: 3.0.3
+  AOSP_TAG: android-17.0.0_r2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y -qq zipalign apksigner zstd
+
+      - name: Download apktool
+        run: |
+          curl -sL -o apktool.jar "https://github.com/iBotPeaches/Apktool/releases/download/v${{ env.APKTOOL_VERSION }}/apktool_${{ env.APKTOOL_VERSION }}.jar"
+
+      - name: Extract original APKs
+        run: |
+          tar --zstd -xf 0.tar.zst -C .
+          ls -la SystemUI.apk framework-res.apk
+
+      - name: Install framework-res as apktool reference
+        run: java -jar apktool.jar if framework-res.apk
+
+      - name: Sparse-clone AOSP ${{ env.AOSP_TAG }}
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse \
+            --branch ${{ env.AOSP_TAG }} \
+            https://android.googlesource.com/platform/frameworks/base aosp17
+          cd aosp17
+          git sparse-checkout set --skip-checks \
+            packages/SystemUI/res/drawable packages/SettingsLib/res/drawable core/res/res/drawable
+
+      - name: Decompile
+        run: |
+          java -jar apktool.jar d -f -o work/framework-res framework-res.apk
+          java -jar apktool.jar d -f -o work/SystemUI SystemUI.apk
+
+      - name: Apply patches
+        run: python3 scripts/apply_patches.py
+
+      - name: Build framework-res
+        run: |
+          mkdir -p build
+          java -jar apktool.jar b work/framework-res -o build/framework-res-mod.apk
+
+      - name: Build SystemUI (pass 1 + resource id fix + pass 2)
+        run: |
+          java -jar apktool.jar b work/SystemUI -o build/SystemUI_p1.apk
+          rm -rf p1check
+          java -jar apktool.jar d --no-src -f -o p1check build/SystemUI_p1.apk
+          RES_ID=$(grep -o 'name="ic_mobile_level_list" id="0x[0-9a-f]*"' p1check/res/values/public.xml | grep -o '0x[0-9a-f]*')
+          echo "ic_mobile_level_list id: $RES_ID"
+          sed -i "s/const v0, 0x108059b/const v0, $RES_ID/" \
+            work/SystemUI/smali/com/android/settingslib/graph/SignalDrawable.smali
+          grep -q "const v0, $RES_ID" work/SystemUI/smali/com/android/settingslib/graph/SignalDrawable.smali
+          java -jar apktool.jar b work/SystemUI -o build/SystemUI-mod.apk
+
+      - name: Sign (testkeys or secrets)
+        env:
+          PLATFORM_PK8_B64: ${{ secrets.PLATFORM_PK8_B64 }}
+          PLATFORM_PEM_B64: ${{ secrets.PLATFORM_PEM_B64 }}
+        run: |
+          if [ -n "$PLATFORM_PK8_B64" ] && [ -n "$PLATFORM_PEM_B64" ]; then
+            echo "$PLATFORM_PK8_B64" | base64 -d > platform.pk8
+            echo "$PLATFORM_PEM_B64" | base64 -d > platform.x509.pem
+            echo "Using PLATFORM secrets for signing"
+          else
+            echo "Using AOSP testkeys (public) - for testkey-signed ROMs"
+            curl -sL "https://android.googlesource.com/platform/build/+/refs/tags/android-15.0.0_r13/target/product/security/testkey.pk8?format=TEXT" | base64 -d > platform.pk8
+            curl -sL "https://android.googlesource.com/platform/build/+/refs/tags/android-15.0.0_r13/target/product/security/testkey.x509.pem?format=TEXT" | base64 -d > platform.x509.pem
+          fi
+          zipalign -f 4 build/framework-res-mod.apk build/framework-res-aligned.apk
+          zipalign -f 4 build/SystemUI-mod.apk build/SystemUI-aligned.apk
+          apksigner sign --key platform.pk8 --cert platform.x509.pem \
+            --out build/framework-res-signed.apk build/framework-res-aligned.apk
+          apksigner sign --key platform.pk8 --cert platform.x509.pem \
+            --out build/SystemUI-signed.apk build/SystemUI-aligned.apk
+
+      - name: Package Magisk module
+        run: |
+          mkdir -p mod/META-INF/com/google/android mod/system/framework mod/system_ext/priv-app/SystemUI
+          cp build/framework-res-signed.apk mod/system/framework/framework-res.apk
+          cp build/SystemUI-signed.apk "${{ env.SYSTEMUI_MODULE_PATH }}"
+          cp scripts/module/module.prop mod/module.prop
+          cp scripts/module/update-binary mod/META-INF/com/google/android/update-binary
+          chmod +x mod/META-INF/com/google/android/update-binary
+          (cd mod && zip -r9 ../SysUI-A17-Mod.zip .)
+          ls -la SysUI-A17-Mod.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SysUI-A17-Mod
+          path: SysUI-A17-Mod.zip
+
+      - name: Publish release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="module-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" SysUI-A17-Mod.zip \
+            --title "SysUI A17 Mod $TAG" \
+            --notes "Flash in Magisk app. Requires same-signing-keys as your ROM (testkeys by default)."
