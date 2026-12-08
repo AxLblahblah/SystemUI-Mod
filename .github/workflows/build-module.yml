@@ -3,6 +3,14 @@ name: Build Magisk Module (A17 status bar)
 on:
   workflow_dispatch:
     inputs:
+      variant:
+        description: 'Which APK(s) to put in the module (use systemui-only first to isolate the bootloop)'
+        type: choice
+        options:
+          - full
+          - systemui-only
+          - framework-only
+        default: full
       publish_release:
         description: 'Also publish a release with the module zip'
         type: boolean
@@ -99,27 +107,49 @@ jobs:
             --out build/SystemUI-signed.apk build/SystemUI-aligned.apk
 
       - name: Package Magisk module
+        env:
+          VARIANT: ${{ inputs.variant || 'full' }}
         run: |
+          VARIANT="${VARIANT:-full}"
+          echo "Building variant: $VARIANT"
           mkdir -p mod/META-INF/com/google/android mod/system/framework mod/system_ext/priv-app/SystemUI
-          cp build/framework-res-signed.apk mod/system/framework/framework-res.apk
-          cp build/SystemUI-signed.apk "mod/${{ env.SYSTEMUI_MODULE_PATH }}"
+          case "$VARIANT" in
+            full)
+              cp build/framework-res-signed.apk mod/system/framework/framework-res.apk
+              cp build/SystemUI-signed.apk "mod/${{ env.SYSTEMUI_MODULE_PATH }}"
+              ;;
+            systemui-only)
+              cp build/SystemUI-signed.apk "mod/${{ env.SYSTEMUI_MODULE_PATH }}"
+              ;;
+            framework-only)
+              cp build/framework-res-signed.apk mod/system/framework/framework-res.apk
+              ;;
+            *)
+              echo "Unknown variant: $VARIANT" && exit 1
+              ;;
+          esac
           cp scripts/module/module.prop mod/module.prop
           cp scripts/module/update-binary mod/META-INF/com/google/android/update-binary
           chmod +x mod/META-INF/com/google/android/update-binary
-          (cd mod && zip -r9 ../SysUI-A17-Mod.zip .)
-          ls -la SysUI-A17-Mod.zip
+          (cd mod && zip -r9 "../SysUI-A17-Mod-$VARIANT.zip" .)
+          ls -la "SysUI-A17-Mod-$VARIANT.zip"
 
       - uses: actions/upload-artifact@v4
+        env:
+          VARIANT: ${{ inputs.variant || 'full' }}
         with:
-          name: SysUI-A17-Mod
-          path: SysUI-A17-Mod.zip
+          name: SysUI-A17-Mod-${{ inputs.variant || 'full' }}
+          path: SysUI-A17-Mod-${{ inputs.variant || 'full' }}.zip
 
       - name: Publish release
         if: ${{ inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
+        env:
+          VARIANT: ${{ inputs.variant || 'full' }}
         run: |
-          TAG="module-$(date +%Y%m%d-%H%M%S)"
-          gh release create "$TAG" SysUI-A17-Mod.zip \
+          VARIANT="${VARIANT:-full}"
+          TAG="module-$VARIANT-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" "SysUI-A17-Mod-$VARIANT.zip" \
             --title "SysUI A17 Mod $TAG" \
-            --notes "Flash in Magisk app. Requires same-signing-keys as your ROM (testkeys by default)."
+            --notes "Variant: $VARIANT. Flash in Magisk app. Requires same-signing-keys as your ROM (testkeys by default)."
