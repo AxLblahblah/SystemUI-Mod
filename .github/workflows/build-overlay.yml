@@ -13,7 +13,7 @@ permissions:
 
 env:
   APKTOOL_VERSION: 3.0.3
-  AOSP_TAG: android-17.0.0_r13
+  AOSP_TAG: android-15.0.0_r13
 
 jobs:
   build:
