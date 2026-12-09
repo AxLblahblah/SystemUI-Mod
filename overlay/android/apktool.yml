@@ -1,0 +1,5 @@
+version: 3.0.3
+apkFileName: A17StatusbarOverlay.apk
+usesFramework:
+  ids:
+  - 1

@@ -1,0 +1,6 @@
+id=a17_statusbar_overlay
+name=A17 Status Bar (Overlay, no keys needed)
+version=v1
+versionCode=1
+author=AxLblahblah
+description=A17 status bar icons + A16 icon order via RRO overlays. Safe: no APK replacement.

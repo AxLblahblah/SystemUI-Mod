@@ -1,0 +1,83 @@
+name: Build Overlay Module (A17 status bar, no keys needed)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Also publish a release with the module zip'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  APKTOOL_VERSION: 3.0.3
+  AOSP_TAG: android-17.0.0_r13
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y -qq zipalign apksigner zstd
+
+      - name: Download apktool
+        run: |
+          curl -sL -o apktool.jar "https://github.com/iBotPeaches/Apktool/releases/download/v${{ env.APKTOOL_VERSION }}/apktool_${{ env.APKTOOL_VERSION }}.jar"
+
+      - name: Install ROM framework-res as apktool reference
+        run: |
+          tar --zstd -xf 0.tar.zst SystemUI.apk framework-res.apk 2>/dev/null || tar --zstd -xf 0.tar.zst
+          java -jar apktool.jar if framework-res.apk
+
+      - name: Build overlays
+        run: |
+          mkdir -p build
+          java -jar apktool.jar b overlay/android  -o build/A17StatusbarOverlay.apk
+          java -jar apktool.jar b overlay/systemui -o build/A17SysUIOverlay.apk
+
+      - name: Sign (AOSP testkey - fine for overlays, signature is not checked)
+        run: |
+          curl -sL "https://android.googlesource.com/platform/build/+/refs/tags/${{ env.AOSP_TAG }}/target/product/security/testkey.pk8?format=TEXT" | base64 -d > platform.pk8
+          curl -sL "https://android.googlesource.com/platform/build/+/refs/tags/${{ env.AOSP_TAG }}/target/product/security/testkey.x509.pem?format=TEXT" | base64 -d > platform.x509.pem
+          zipalign -f 4 build/A17StatusbarOverlay.apk build/A17StatusbarOverlay-aligned.apk
+          zipalign -f 4 build/A17SysUIOverlay.apk build/A17SysUIOverlay-aligned.apk
+          apksigner sign --key platform.pk8 --cert platform.x509.pem \
+            --out build/A17StatusbarOverlay-signed.apk build/A17StatusbarOverlay-aligned.apk
+          apksigner sign --key platform.pk8 --cert platform.x509.pem \
+            --out build/A17SysUIOverlay-signed.apk build/A17SysUIOverlay-aligned.apk
+
+      - name: Package Magisk module
+        run: |
+          mkdir -p mod/META-INF/com/google/android mod/system_ext/overlay
+          cp build/A17StatusbarOverlay-signed.apk mod/system_ext/overlay/A17StatusbarOverlay.apk
+          cp build/A17SysUIOverlay-signed.apk mod/system_ext/overlay/A17SysUIOverlay.apk
+          cp scripts/module-overlay/module.prop mod/module.prop
+          cp scripts/module-overlay/update-binary mod/META-INF/com/google/android/update-binary
+          chmod +x mod/META-INF/com/google/android/update-binary
+          (cd mod && zip -r9 ../A17-Overlay-Mod.zip .)
+          ls -la A17-Overlay-Mod.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: A17-Overlay-Mod
+          path: A17-Overlay-Mod.zip
+
+      - name: Publish release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="overlay-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" A17-Overlay-Mod.zip \
+            --title "A17 Overlay Mod $TAG" \
+            --notes "RRO overlay module: A17 status bar icons + A16 icon order. No signing keys or ROM rebuild needed. Flash in Magisk, reboot. Remove module to revert."
