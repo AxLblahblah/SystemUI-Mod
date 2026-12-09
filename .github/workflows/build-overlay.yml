@@ -3,6 +3,14 @@ name: Build Overlay Module (A17 status bar, no keys needed)
 on:
   workflow_dispatch:
     inputs:
+      variant:
+        description: 'Which overlay(s) to package (flash framework-only first)'
+        type: choice
+        options:
+          - full
+          - framework-only
+          - systemui-only
+        default: full
       publish_release:
         description: 'Also publish a release with the module zip'
         type: boolean
@@ -57,27 +65,47 @@ jobs:
             --out build/A17SysUIOverlay-signed.apk build/A17SysUIOverlay-aligned.apk
 
       - name: Package Magisk module
+        env:
+          VARIANT: ${{ inputs.variant || 'full' }}
         run: |
+          VARIANT="${VARIANT:-full}"
+          echo "Packaging variant: $VARIANT"
           mkdir -p mod/META-INF/com/google/android mod/system_ext/overlay
-          cp build/A17StatusbarOverlay-signed.apk mod/system_ext/overlay/A17StatusbarOverlay.apk
-          cp build/A17SysUIOverlay-signed.apk mod/system_ext/overlay/A17SysUIOverlay.apk
+          case "$VARIANT" in
+            full)
+              cp build/A17StatusbarOverlay-signed.apk mod/system_ext/overlay/A17StatusbarOverlay.apk
+              cp build/A17SysUIOverlay-signed.apk mod/system_ext/overlay/A17SysUIOverlay.apk
+              ;;
+            framework-only)
+              cp build/A17StatusbarOverlay-signed.apk mod/system_ext/overlay/A17StatusbarOverlay.apk
+              ;;
+            systemui-only)
+              cp build/A17SysUIOverlay-signed.apk mod/system_ext/overlay/A17SysUIOverlay.apk
+              ;;
+            *)
+              echo "Unknown variant: $VARIANT" && exit 1
+              ;;
+          esac
           cp scripts/module-overlay/module.prop mod/module.prop
           cp scripts/module-overlay/update-binary mod/META-INF/com/google/android/update-binary
           chmod +x mod/META-INF/com/google/android/update-binary
-          (cd mod && zip -r9 ../A17-Overlay-Mod.zip .)
-          ls -la A17-Overlay-Mod.zip
+          (cd mod && zip -r9 "../A17-Overlay-Mod-$VARIANT.zip" .)
+          ls -la "A17-Overlay-Mod-$VARIANT.zip"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: A17-Overlay-Mod
-          path: A17-Overlay-Mod.zip
+          name: A17-Overlay-Mod-${{ inputs.variant || 'full' }}
+          path: A17-Overlay-Mod-${{ inputs.variant || 'full' }}.zip
 
       - name: Publish release
         if: ${{ inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
+        env:
+          VARIANT: ${{ inputs.variant || 'full' }}
         run: |
-          TAG="overlay-$(date +%Y%m%d-%H%M%S)"
-          gh release create "$TAG" A17-Overlay-Mod.zip \
+          VARIANT="${VARIANT:-full}"
+          TAG="overlay-$VARIANT-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" "A17-Overlay-Mod-$VARIANT.zip" \
             --title "A17 Overlay Mod $TAG" \
-            --notes "RRO overlay module: A17 status bar icons + A16 icon order. No signing keys or ROM rebuild needed. Flash in Magisk, reboot. Remove module to revert."
+            --notes "Variant: $VARIANT. RRO overlay module: A17 status bar icons + A16 icon order. No signing keys or ROM rebuild needed. Flash in Magisk, reboot. Remove module to revert."
